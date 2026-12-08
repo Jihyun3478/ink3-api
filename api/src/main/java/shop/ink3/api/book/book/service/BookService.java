@@ -8,6 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,7 @@ import shop.ink3.api.book.book.dto.BookRegisterRequest;
 import shop.ink3.api.book.book.dto.BookUpdateRequest;
 import shop.ink3.api.book.book.entity.Book;
 import shop.ink3.api.book.book.enums.SortType;
+import shop.ink3.api.book.book.event.BookUpdatedEvent;
 import shop.ink3.api.book.book.exception.BookNotFoundException;
 import shop.ink3.api.book.book.exception.DuplicateIsbnException;
 import shop.ink3.api.book.book.exception.InvalidCategorySelectionException;
@@ -64,6 +66,7 @@ public class BookService {
     private final MinioService minioService;
     private final CategoryService categoryService;
     private final BookSearchService bookSearchService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Value("${minio.book-bucket}")
     private String bucket;
@@ -245,6 +248,7 @@ public class BookService {
         );
 
         bookSearchService.updateBook(response);
+        eventPublisher.publishEvent(new BookUpdatedEvent(book.getId()));
 
         return response;
     }
