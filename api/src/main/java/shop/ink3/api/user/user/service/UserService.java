@@ -16,7 +16,8 @@ import shop.ink3.api.user.common.exception.WithdrawnException;
 import shop.ink3.api.user.membership.entity.Membership;
 import shop.ink3.api.user.membership.exception.MembershipNotFoundException;
 import shop.ink3.api.user.membership.repository.MembershipRepository;
-import shop.ink3.api.user.point.policy.service.PointPolicyService;
+import org.springframework.context.ApplicationEventPublisher;
+import shop.ink3.api.user.point.history.eventListener.SignupPointEvent;
 import shop.ink3.api.user.social.dto.SocialUserResponse;
 import shop.ink3.api.user.social.entity.Social;
 import shop.ink3.api.user.social.repository.SocialRepository;
@@ -48,7 +49,7 @@ public class UserService {
     private final MembershipRepository membershipRepository;
     private final SocialRepository socialRepository;
     private final PasswordEncoder passwordEncoder;
-    private final PointPolicyService pointPolicyService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public IdentifierAvailabilityResponse isLoginIdAvailable(String loginId) {
@@ -136,11 +137,7 @@ public class UserService {
         User savedUser = userRepository.save(user);
         userRepository.flush();
 
-        try {
-            pointPolicyService.assignSignupPoint(savedUser.getId());
-        } catch (Exception e) {
-            log.warn("신규 회원 포인트 적립 실패: {}", e.getMessage());
-        }
+        eventPublisher.publishEvent(new SignupPointEvent(savedUser.getId()));
         return UserResponse.from(savedUser);
     }
 
@@ -169,11 +166,7 @@ public class UserService {
                 .build();
         socialRepository.save(social);
 
-        try {
-            pointPolicyService.assignSignupPoint(user.getId());
-        } catch (Exception e) {
-            log.warn("신규 회원 포인트 적립 실패: {}", e.getMessage());
-        }
+        eventPublisher.publishEvent(new SignupPointEvent(user.getId()));
         return UserResponse.from(user);
     }
 
