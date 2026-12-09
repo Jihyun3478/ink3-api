@@ -3,9 +3,12 @@ package shop.ink3.api.order.cart.service;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
@@ -23,6 +26,7 @@ import shop.ink3.api.order.cart.dto.CartRequest;
 import shop.ink3.api.order.cart.dto.CartResponse;
 import shop.ink3.api.order.cart.dto.CartUpdateRequest;
 import shop.ink3.api.order.cart.entity.Cart;
+import shop.ink3.api.order.cart.event.CartChangedEvent;
 import shop.ink3.api.order.cart.repository.CartRepository;
 import shop.ink3.api.order.common.exception.CartNotFoundException;
 import shop.ink3.api.user.user.entity.User;
@@ -34,7 +38,7 @@ import shop.ink3.api.user.user.repository.UserRepository;
 @Transactional
 @RequiredArgsConstructor
 public class CartService {
-    private static final String CART_KEY_PREFIX = "cart:user:";
+    public static final String CART_KEY_PREFIX = "cart:user:";
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final MinioService minioService;
@@ -43,6 +47,7 @@ public class CartService {
     private final UserRepository userRepository;
     private final BookRepository bookRepository;
     private final CartRepository cartRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Value("${minio.book-bucket}")
     private String bucket;
@@ -66,7 +71,7 @@ public class CartService {
         }
         Cart savedCart = cartRepository.save(cart);
         CartResponse response = CartResponse.from(savedCart, getThumbnailUrl(savedCart.getBook()));
-        cacheCart(savedCart, response);
+        eventPublisher.publishEvent(new CartChangedEvent(savedCart.getUser().getId()));
 
         return response;
     }
@@ -78,7 +83,7 @@ public class CartService {
         cartRepository.save(cart);
 
         CartResponse response = CartResponse.from(cart, getThumbnailUrl(cart.getBook()));
-        cacheCart(cart, response);
+        eventPublisher.publishEvent(new CartChangedEvent(cart.getUser().getId()));
 
         return response;
     }
@@ -149,9 +154,7 @@ public class CartService {
             })
             .toList();
 
-        for (int i = 0; i < carts.size(); i++) {
-            cacheCart(carts.get(i), responses.get(i));
-        }
+        cacheCarts(key, responses);
 
         return responses;
     }
@@ -162,8 +165,7 @@ public class CartService {
         }
 
         cartRepository.deleteAllByUserId(userId);
-        String key = CART_KEY_PREFIX + userId;
-        redisTemplate.delete(key);
+        eventPublisher.publishEvent(new CartChangedEvent(userId));
     }
 
     public void deleteCartItem(Long cartId) {
@@ -171,17 +173,20 @@ public class CartService {
 
         cartRepository.deleteById(cartId);
 
-        String key = CART_KEY_PREFIX + cart.getUser().getId();
-        hashOps().delete(key, cartId.toString());
+        eventPublisher.publishEvent(new CartChangedEvent(cart.getUser().getId()));
     }
 
     private HashOperations<String, String, CartResponse> hashOps() {
         return redisTemplate.opsForHash();
     }
 
-    private void cacheCart(Cart cart, CartResponse response) {
-        String key = CART_KEY_PREFIX + cart.getUser().getId();
-        hashOps().put(key, cart.getId().toString(), response);
+    // 캐시는 조회 시에만, 장바구니 전체를 한 번에 적재한다.
+    private void cacheCarts(String key, List<CartResponse> responses) {
+        if (responses.isEmpty()) {
+            return;
+        }
+        hashOps().putAll(key, responses.stream()
+            .collect(Collectors.toMap(response -> response.id().toString(), Function.identity())));
         redisTemplate.expire(key, Duration.ofDays(3));
     }
 

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import shop.ink3.api.order.cart.event.CartChangedEvent;
 import shop.ink3.api.book.book.entity.Book;
 import shop.ink3.api.book.book.entity.BookStatus;
 import shop.ink3.api.book.book.repository.BookRepository;
@@ -56,6 +58,9 @@ class CartServiceTest {
 
     @InjectMocks
     private CartService cartService;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     @Mock
     private CouponStoreService couponStoreService;
@@ -231,7 +236,7 @@ class CartServiceTest {
         cartService.deleteCartItems(1L);
 
         verify(cartRepository).deleteAllByUserId(1L);
-        verify(redisTemplate).delete("cart:user:1");
+        verify(eventPublisher).publishEvent(new CartChangedEvent(1L));
     }
 
     @Test
@@ -256,6 +261,8 @@ class CartServiceTest {
         when(cartRepository.findById(1L)).thenReturn(Optional.of(cart));
 
         cartService.deleteCartItem(1L);
+
+        verify(eventPublisher).publishEvent(new CartChangedEvent(user.getId()));
     }
 
     @Test
