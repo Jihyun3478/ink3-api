@@ -143,12 +143,29 @@ class MeReviewControllerTest {
     }
 
     @Test
+    @DisplayName("리뷰 등록 - 평점 범위를 벗어나면 400")
+    void addReview_ratingOutOfRange() throws Exception {
+        for (String rating : List.of("0", "6", "100")) {
+            mockMvc.perform(multipart("/me/reviews")
+                    .param("orderBookId", "1")
+                    .param("title", "제목")
+                    .param("content", "내용")
+                    .param("rating", rating)
+                    .header("X-User-Id", "1")
+                    .contentType(MediaType.MULTIPART_FORM_DATA))
+                .andExpect(status().isBadRequest());
+        }
+
+        verify(reviewService, never()).addReview(any(), any());
+    }
+
+    @Test
     @DisplayName("리뷰 삭제")
     void deleteReview() throws Exception {
         mockMvc.perform(delete("/me/reviews/1")
                 .header("X-User-Id", "1"))
             .andExpect(status().isNoContent());
 
-        verify(reviewService).deleteReview(1L);
+        verify(reviewService).deleteReview(1L, 1L);
     }
 }

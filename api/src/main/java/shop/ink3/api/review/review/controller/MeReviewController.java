@@ -1,5 +1,9 @@
 package shop.ink3.api.review.review.controller;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 
 import org.springframework.data.domain.Pageable;
@@ -40,9 +44,9 @@ public class MeReviewController {
     public ResponseEntity<CommonResponse<ReviewResponse>> addReview(@RequestHeader(name = "X-User-Id") Long userId,
         // @RequestPart("review") @Valid MeReviewRequest request,
         @RequestParam Long orderBookId,
-        @RequestParam String title,
-        @RequestParam String content,
-        @RequestParam int rating,
+        @RequestParam @NotBlank @Size(max = 50) String title,
+        @RequestParam @NotBlank String content,
+        @RequestParam @Min(1) @Max(5) int rating,
         @RequestPart(value = "images", required = false) List<MultipartFile> images) {
 
         ReviewRequest reviewRequest = new ReviewRequest(userId, orderBookId, title, content, rating);
@@ -54,9 +58,9 @@ public class MeReviewController {
     public ResponseEntity<CommonResponse<ReviewResponse>> updateReview(@RequestHeader(name = "X-User-Id") Long userId,
         @PathVariable(name = "review-id") Long reviewId,
         // @RequestPart("review") @Valid ReviewUpdateRequest reviewUpdateRequest,
-        @RequestParam String title,
-        @RequestParam String content,
-        @RequestParam int rating,
+        @RequestParam @NotBlank @Size(max = 50) String title,
+        @RequestParam @NotBlank String content,
+        @RequestParam @Min(1) @Max(5) int rating,
         @RequestPart(value = "images", required = false) List<MultipartFile> images) {
         return ResponseEntity.ok(
             CommonResponse.update(
@@ -80,7 +84,7 @@ public class MeReviewController {
     @DeleteMapping("/reviews/{review-id}")
     public ResponseEntity<Void> deleteReview(@RequestHeader(name = "X-User-Id") Long userId,
         @PathVariable(name = "review-id") Long reviewId) {
-        reviewService.deleteReview(reviewId);
+        reviewService.deleteReview(reviewId, userId);
         return ResponseEntity.noContent().build();
     }
 }

@@ -7,6 +7,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import shop.ink3.api.review.review.exception.UnauthorizedOrderBookAccessException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import shop.ink3.api.book.category.exception.CategoryHierarchyCycleException;
@@ -69,6 +71,19 @@ public class GlobalExceptionHandler {
             }
         }
         return ResponseEntity.badRequest().body(CommonResponse.error(HttpStatus.BAD_REQUEST, message, null));
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<CommonResponse<Void>> handleHandlerMethodValidation(HandlerMethodValidationException e) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(CommonResponse.error(HttpStatus.BAD_REQUEST, "Invalid input values.", null));
+    }
+
+    @ExceptionHandler(UnauthorizedOrderBookAccessException.class)
+    public ResponseEntity<CommonResponse<Void>> handleUnauthorizedOrderBookAccess(
+            UnauthorizedOrderBookAccessException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(CommonResponse.error(HttpStatus.FORBIDDEN, e.getMessage(), null));
     }
 
     @ExceptionHandler(DormantException.class)

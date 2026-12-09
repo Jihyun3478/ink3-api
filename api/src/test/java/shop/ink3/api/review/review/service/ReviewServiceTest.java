@@ -20,6 +20,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import shop.ink3.api.book.book.dto.BookRatingSummary;
 import shop.ink3.api.book.book.entity.Book;
 import shop.ink3.api.book.book.repository.BookRepository;
 import shop.ink3.api.common.dto.PageResponse;
@@ -125,6 +126,7 @@ class ReviewServiceTest {
         );
 
         ReflectionTestUtils.setField(reviewService, "bucket", "test-bucket");
+        when(bookRepository.findRatingSummary(anyLong())).thenReturn(new BookRatingSummary(5L, 1L));
     }
 
     @Test
@@ -146,6 +148,30 @@ class ReviewServiceTest {
         assertThat(orderBook.getOrder().getUser()).isEqualTo(user);
         assertThat(response.title()).isEqualTo("제목");
         assertThat(response.images()).isEmpty();
+        verify(bookRepository).addReviewRating(1L, 5);
+        verify(bookSearchService).updateRatingAndReviewCount(1L, 5.0, 1L);
+    }
+
+    @Test
+    @DisplayName("리뷰 등록 - 빈 파일 파트는 이미지 리뷰로 취급하지 않는다")
+    void addReview_emptyImagePartIsNotImageReview() {
+        ReviewRequest request = new ReviewRequest(1L, 1L, "제목", "내용", 5);
+        Review review = new Review(user, orderBook, "제목", "내용", 5);
+        ReflectionTestUtils.setField(review, "id", 1L);
+        MultipartFile emptyFile = mock(MultipartFile.class);
+        when(emptyFile.isEmpty()).thenReturn(true);
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(orderBookRepository.findById(1L)).thenReturn(Optional.of(orderBook));
+        when(reviewRepository.existsByOrderBookId(1L)).thenReturn(false);
+        when(reviewRepository.save(any())).thenReturn(review);
+
+        ReviewResponse response = reviewService.addReview(request, List.of(emptyFile));
+
+        assertThat(response.images()).isEmpty();
+        verify(minioService, never()).upload(any(MultipartFile.class), anyString());
+        verify(reviewImageRepository, never()).save(any());
+        verify(pointService).earnPoint(eq(1L), argThat(r -> r.amount() == 200));
     }
 
     @Test
@@ -216,6 +242,7 @@ class ReviewServiceTest {
 
         assertThat(response.title()).isEqualTo("제목 수정");
         assertThat(response.rating()).isEqualTo(4);
+        verify(bookRepository).changeReviewRating(1L, 1);
     }
 
     @Test
@@ -289,9 +316,25 @@ class ReviewServiceTest {
         when(reviewRepository.findById(1L)).thenReturn(Optional.of(review));
         when(reviewImageRepository.findByReviewId(1L)).thenReturn(List.of());
 
-        reviewService.deleteReview(1L);
+        reviewService.deleteReview(1L, 1L);
 
         verify(reviewRepository).deleteById(1L);
+        verify(bookRepository).removeReviewRating(1L, 5);
+        verify(bookSearchService).updateRatingAndReviewCount(1L, 5.0, 1L);
+    }
+
+    @Test
+    @DisplayName("리뷰 삭제 - 작성자가 아니면 삭제하지 않는다")
+    void deleteReviewFail_notOwner() {
+        Review review = new Review(user, orderBook, "제목", "내용", 5);
+        ReflectionTestUtils.setField(review, "id", 1L);
+        when(reviewRepository.findById(1L)).thenReturn(Optional.of(review));
+
+        assertThrows(shop.ink3.api.review.review.exception.UnauthorizedOrderBookAccessException.class,
+            () -> reviewService.deleteReview(1L, 2L));
+
+        verify(reviewRepository, never()).deleteById(anyLong());
+        verify(bookRepository, never()).removeReviewRating(anyLong(), anyInt());
     }
 
     @Test
@@ -299,6 +342,6 @@ class ReviewServiceTest {
     void deleteReviewFail() {
         when(reviewRepository.findById(1L)).thenReturn(Optional.empty());
 
-        assertThrows(ReviewNotFoundException.class, () -> reviewService.deleteReview(1L));
+        assertThrows(ReviewNotFoundException.class, () -> reviewService.deleteReview(1L, 1L));
     }
 }

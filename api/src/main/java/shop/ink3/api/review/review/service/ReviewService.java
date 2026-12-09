@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import shop.ink3.api.book.book.dto.BookRatingSummary;
 import shop.ink3.api.book.book.entity.Book;
 import shop.ink3.api.book.book.repository.BookRepository;
 import shop.ink3.api.common.dto.PageResponse;
@@ -78,11 +79,7 @@ public class ReviewService {
         }
 
         Book book = orderBook.getBook();
-
-        book.addRating(request.rating());
-        bookRepository.save(book);
-
-        bookSearchService.updateRatingAndReviewCount(book.getId(), book.getAverageRating(), book.getReviewCount());
+        List<MultipartFile> validImages = nonEmptyImages(images);
 
         Review review = Review.builder()
                 .user(user)
@@ -94,9 +91,15 @@ public class ReviewService {
         Review savedReview = reviewRepository.save(review);
 
         PointPolicyResponse response = pointPolicyService.getPointPolicy(1);
-        PointHistory pointHistory = getPointHistory(images, user, response);
+        PointHistory pointHistory = getPointHistory(validImages, user, response);
 
-        List<String> imageUrls = saveImages(images, savedReview);
+        List<String> imageUrls = saveImages(validImages, savedReview);
+
+        // 도서 행 잠금 시간을 줄이기 위해 평점 집계는 트랜잭션의 마지막에 갱신한다.
+        bookRepository.addReviewRating(book.getId(), request.rating());
+        BookRatingSummary summary = bookRepository.findRatingSummary(book.getId());
+        bookSearchService.updateRatingAndReviewCount(book.getId(), summary.averageRating(),
+                summary.reviewCount());
 
         return ReviewResponse.from(savedReview, imageUrls, pointHistory.getDescription());
     }
@@ -114,28 +117,29 @@ public class ReviewService {
         int newRating = request.getRating();
         review.update(request.getTitle(), request.getContent(), newRating);
 
-        Book book = review.getOrderBook().getBook();
-        book.updateRating(oldRating, newRating);
-
-        Long totalRating = reviewRepository.sumRatingByBookId(book.getId());
-        book.updateTotalRating(totalRating);
-        bookRepository.save(book);
-        bookSearchService.updateRating(book.getId(), book.getAverageRating());
+        List<MultipartFile> validImages = nonEmptyImages(images);
 
         List<String> imageUrls;
-        if (images != null && images.stream().anyMatch(image -> !image.isEmpty())) {
+        if (!validImages.isEmpty()) {
             List<ReviewImage> existingImages = reviewImageRepository.findByReviewId(review.getId());
             for (ReviewImage image : existingImages) {
                 minioService.delete(image.getImageUrl(), bucket);
                 reviewImageRepository.deleteById(image.getId());
             }
 
-            imageUrls = saveImages(images, review);
+            imageUrls = saveImages(validImages, review);
         } else {
             imageUrls = reviewImageRepository.findByReviewId(review.getId()).stream()
                     .map(ReviewImage::getImageUrl)
                     .map(url -> minioService.getPresignedUrl(url, bucket))
                     .toList();
+        }
+
+        if (oldRating != newRating) {
+            Long bookId = review.getOrderBook().getBook().getId();
+            bookRepository.changeReviewRating(bookId, newRating - oldRating);
+            BookRatingSummary summary = bookRepository.findRatingSummary(bookId);
+            bookSearchService.updateRating(bookId, summary.averageRating());
         }
 
         return ReviewResponse.from(review, imageUrls);
@@ -153,10 +157,25 @@ public class ReviewService {
         return getReviewListResponsePage(page);
     }
 
+    public void deleteReview(Long reviewId, Long userId) {
+        Review review = reviewRepository.findById(reviewId)
+                .orElseThrow(() -> new ReviewNotFoundException(reviewId));
+
+        if (!review.getUser().getId().equals(userId)) {
+            throw new UnauthorizedOrderBookAccessException(userId, review.getOrderBook().getId());
+        }
+
+        delete(review);
+    }
+
     public void deleteReview(Long reviewId) {
         Review review = reviewRepository.findById(reviewId)
                 .orElseThrow(() -> new ReviewNotFoundException(reviewId));
 
+        delete(review);
+    }
+
+    private void delete(Review review) {
         List<ReviewImage> images = reviewImageRepository.findByReviewId(review.getId());
 
         for (ReviewImage image : images) {
@@ -164,7 +183,20 @@ public class ReviewService {
             reviewImageRepository.deleteById(image.getId());
         }
 
-        reviewRepository.deleteById(reviewId);
+        reviewRepository.deleteById(review.getId());
+
+        Long bookId = review.getOrderBook().getBook().getId();
+        bookRepository.removeReviewRating(bookId, review.getRating());
+        BookRatingSummary summary = bookRepository.findRatingSummary(bookId);
+        bookSearchService.updateRatingAndReviewCount(bookId, summary.averageRating(), summary.reviewCount());
+    }
+
+    // 파일을 고르지 않아도 브라우저가 빈 파일 파트를 보내므로, 내용이 있는 파일만 이미지로 취급한다.
+    private List<MultipartFile> nonEmptyImages(List<MultipartFile> images) {
+        if (images == null) {
+            return List.of();
+        }
+        return images.stream().filter(image -> !image.isEmpty()).toList();
     }
 
     private PointHistory getPointHistory(List<MultipartFile> images, User user, PointPolicyResponse response) {
